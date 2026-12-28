@@ -2,44 +2,19 @@
 
 from __future__ import annotations
 
-from typing import Optional
-
-import ollama
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
-from pydantic import BaseModel
 
-from app.config import DEFAULT_TOP_K, OLLAMA_MODEL
+from app.config import DEFAULT_TOP_K, PROMPT_VERSION
+from app.llm_router import LLMRouter, REFUSAL_MESSAGE, compute_confidence
 from app.retrieval import HybridRetriever
+from app.schemas import AskRequest, AskResponse, Citation
 
 app = FastAPI(title="Shop Floor Copilot")
 templates = Jinja2Templates(directory="templates")
 
 retriever = HybridRetriever()
-
-REFUSAL_MESSAGE = (
-    "I cannot find this information in the provided plant documents. "
-    "Please consult your Shift Manager or Safety Officer."
-)
-
-SYSTEM_PROMPT = """You are a Shop Floor AI Assistant for Kaveri Precision Components.
-Supervisors rely on you for quick, exact answers derived EXCLUSIVELY from the provided SOPs and manuals.
-
-STRICT INSTRUCTIONS:
-1. Base your answer ONLY on the provided context below.
-2. Note on Document Revisions: If you see conflicting procedures (e.g. QC-SOP-014 Rev 03 vs Rev 04), ALWAYS follow the higher/latest revision (Rev 04 is the active version, Rev 03 is superseded).
-3. Missing Information: If the question CANNOT be answered using the context provided below, you MUST reply EXACTLY with:
-   "I cannot find this information in the provided plant documents. Please consult your Shift Manager or Safety Officer."
-4. Format: Be concise, clear, and action-oriented. Bold any critical numbers, pressures, torques, or part numbers.
-"""
-
-
-class AskRequest(BaseModel):
-    question: str
-    include_superseded: bool = False
-    department: Optional[str] = None
-    machine: Optional[str] = None
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -47,11 +22,19 @@ async def home(request: Request) -> HTMLResponse:
     return templates.TemplateResponse(request=request, name="index.html")
 
 
-@app.post("/api/ask")
-async def ask(req: AskRequest) -> dict:
+@app.post("/api/ask", response_model=AskResponse)
+async def ask(req: AskRequest) -> AskResponse:
     query = req.question.strip()
     if not query:
-        return {"answer": "Please enter a valid question.", "sources": []}
+        return AskResponse(
+            answer="Please enter a valid question.",
+            confidence=0.0,
+            escalation_needed=False,
+            model_used="input-validation",
+            prompt_version=PROMPT_VERSION,
+            best_rerank_score=-99.0,
+            refused_pre_llm=True,
+        )
 
     retrieval = retriever.search(
         query=query,
@@ -61,15 +44,24 @@ async def ask(req: AskRequest) -> dict:
         machine=req.machine,
     )
 
+    best_score = round(retrieval.best_score, 4) if retrieval.results else -99.0
+    confidence = compute_confidence(best_score)
+
     if not retrieval.passed_threshold:
-        return {
-            "answer": REFUSAL_MESSAGE,
-            "sources": [],
-            "best_rerank_score": round(retrieval.best_score, 4)
-            if retrieval.results
-            else None,
-            "refused_pre_llm": True,
-        }
+        return AskResponse(
+            answer=REFUSAL_MESSAGE,
+            safety_warning=False,
+            critical_values=[],
+            citations=[],
+            confidence=confidence,
+            escalation_needed=True,
+            model_used="pre-llm-gate",
+            prompt_version=PROMPT_VERSION,
+            best_rerank_score=best_score,
+            refused_pre_llm=True,
+            fallback_used=False,
+            provider_attempts=[],
+        )
 
     context_str = "\n\n".join(
         [
@@ -84,38 +76,47 @@ async def ask(req: AskRequest) -> dict:
         f"Question: {query}\n\nAnswer:"
     )
 
-    try:
-        response = ollama.chat(
-            model=OLLAMA_MODEL,
-            messages=[
-                {"role": "system", "content": SYSTEM_PROMPT},
-                {"role": "user", "content": user_message},
-            ],
-        )
-        answer = response["message"]["content"]
-    except Exception as e:
-        return {"answer": f"Error running local LLM: {str(e)}", "sources": []}
+    router = LLMRouter()
+    router_result = router.generate(user_message=user_message)
+    extraction = router_result.extraction
 
-    if "cannot find this information" in answer.lower():
-        sources = []
+    is_llm_refusal = "cannot find this information" in extraction.answer.lower()
+    is_service_fallback = router_result.model_used == "fallback-escalation"
+    escalation_needed = extraction.escalation_needed or is_llm_refusal or is_service_fallback
+    response_confidence = 0.0 if is_service_fallback else confidence
+
+    if is_llm_refusal or is_service_fallback:
+        citations: list[Citation] = []
     else:
-        sources = [
-            {
-                "document": (
+        citations = [
+            Citation(
+                document=(
                     f"{hit.metadata['doc_id']} Rev {hit.metadata['revision']} "
                     f"({hit.metadata['source']})"
                 ),
-                "page": hit.metadata["page"],
-                "snippet": hit.raw_text[:180] + "...",
-                "rerank_score": round(hit.rerank_score, 4),
-            }
+                doc_id=str(hit.metadata["doc_id"]),
+                revision=str(hit.metadata["revision"]),
+                page=int(hit.metadata["page"]),
+                snippet=hit.raw_text[:180] + "...",
+                rerank_score=round(hit.rerank_score, 4),
+            )
             for hit in retrieval.results
         ]
 
-    return {
-        "answer": answer,
-        "sources": sources,
-    }
+    return AskResponse(
+        answer=extraction.answer,
+        safety_warning=extraction.safety_warning,
+        critical_values=extraction.critical_values,
+        citations=citations,
+        confidence=response_confidence,
+        escalation_needed=escalation_needed,
+        model_used=router_result.model_used,
+        prompt_version=router_result.prompt_version,
+        best_rerank_score=best_score,
+        refused_pre_llm=False,
+        fallback_used=router_result.fallback_used,
+        provider_attempts=router_result.provider_attempts,
+    )
 
 
 if __name__ == "__main__":
