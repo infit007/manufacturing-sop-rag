@@ -83,6 +83,7 @@ async def ask(req: AskRequest) -> AskResponse:
     is_llm_refusal = "cannot find this information" in extraction.answer.lower()
     is_service_fallback = router_result.model_used == "fallback-escalation"
     escalation_needed = extraction.escalation_needed or is_llm_refusal or is_service_fallback
+    response_confidence = 0.0 if is_service_fallback else confidence
 
     if is_llm_refusal or is_service_fallback:
         citations: list[Citation] = []
@@ -107,7 +108,7 @@ async def ask(req: AskRequest) -> AskResponse:
         safety_warning=extraction.safety_warning,
         critical_values=extraction.critical_values,
         citations=citations,
-        confidence=confidence,
+        confidence=response_confidence,
         escalation_needed=escalation_needed,
         model_used=router_result.model_used,
         prompt_version=router_result.prompt_version,

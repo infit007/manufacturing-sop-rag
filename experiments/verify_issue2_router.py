@@ -153,6 +153,8 @@ def test_fastapi_testclient() -> None:
         assert down_parsed.fallback_used is True
         assert down_parsed.escalation_needed is True
         assert down_parsed.model_used == "fallback-escalation"
+        assert down_parsed.confidence == 0.0
+        assert down_parsed.best_rerank_score > 0.0
         assert down_parsed.citations == []
         assert len(down_parsed.provider_attempts) == 2
 

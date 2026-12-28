@@ -131,6 +131,7 @@ class LLMRouter:
         fallback_provider: str | None = None,
         ollama_base_url: str | None = None,
         ollama_model: str | None = None,
+        ollama_keep_alive: str | None = None,
         openai_compat_base_url: str | None = None,
         openai_compat_api_key: str | None = None,
         openai_compat_model: str | None = None,
@@ -156,6 +157,11 @@ class LLMRouter:
             ollama_model
             if ollama_model is not None
             else os.getenv("OLLAMA_MODEL", config.OLLAMA_MODEL)
+        )
+        self.ollama_keep_alive = (
+            ollama_keep_alive
+            if ollama_keep_alive is not None
+            else os.getenv("OLLAMA_KEEP_ALIVE", config.OLLAMA_KEEP_ALIVE)
         )
         self.openai_compat_base_url = (
             openai_compat_base_url
@@ -221,6 +227,8 @@ class LLMRouter:
             "format": "json",
             "options": {"temperature": 0.0},
         }
+        if self.ollama_keep_alive:
+            payload["keep_alive"] = self.ollama_keep_alive
         resp = client.post(url, json=payload)
         resp.raise_for_status()
         data = resp.json()
