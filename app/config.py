@@ -14,6 +14,7 @@ DOCS_DIR: Path = BASE_DIR / "docs"
 CHROMA_DIR: Path = BASE_DIR / "chroma_db"
 DATA_DIR: Path = BASE_DIR / "data"
 BM25_CORPUS_PATH: Path = DATA_DIR / "bm25_corpus.json"
+TELEMETRY_DB_PATH: Path = DATA_DIR / "telemetry.db"
 
 COLLECTION_NAME: str = "shopfloor_docs_v2"
 EMBEDDING_MODEL: str = "all-MiniLM-L6-v2"
@@ -46,3 +47,7 @@ OPENAI_COMPAT_MODEL: str = os.getenv("OPENAI_COMPAT_MODEL", "")
 LLM_TIMEOUT_SECONDS: float = float(os.getenv("LLM_TIMEOUT_SECONDS", "30.0"))
 LLM_MAX_RETRIES: int = int(os.getenv("LLM_MAX_RETRIES", "2"))
 LLM_RETRY_BACKOFF_SECONDS: float = float(os.getenv("LLM_RETRY_BACKOFF_SECONDS", "0.5"))
+
+# Guardrails & telemetry settings
+ENABLE_GUARDRAILS: bool = os.getenv("ENABLE_GUARDRAILS", "true").lower() == "true"
+GUARDRAIL_MIN_CONFIDENCE: float = float(os.getenv("GUARDRAIL_MIN_CONFIDENCE", "0.25"))

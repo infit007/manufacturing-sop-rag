@@ -49,3 +49,31 @@ class AskResponse(BaseModel):
     refused_pre_llm: bool = False
     fallback_used: bool = False
     provider_attempts: list[str] = Field(default_factory=list)
+    trace_id: str = ""
+    guardrail_triggered: list[str] = Field(default_factory=list)
+    pii_redacted: bool = False
+
+
+class TraceRecord(BaseModel):
+    """Single request telemetry & audit record persisted in SQLite."""
+
+    trace_id: str
+    timestamp: str
+    route: str
+    query_redacted: str
+    latency_ms: float
+    retrieval_score: float
+    guardrail_triggered: list[str] = Field(default_factory=list)
+    model_used: str
+    prompt_version: str
+    tokens_est: int = 0
+    estimated_cost: float = 0.0
+    escalation_needed: bool = False
+    status: str
+
+
+class TracesResponse(BaseModel):
+    """Response payload for GET /api/traces."""
+
+    count: int
+    traces: list[TraceRecord]
